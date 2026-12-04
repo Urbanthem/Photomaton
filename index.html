@@ -132,6 +132,7 @@ dialog p{font-size:15px;opacity:.85;margin:6px 0}
   <h3>Réglages</h3>
   <p>La clé API Comfy Cloud reste uniquement sur cet iPad. Crée-la sur platform.comfy.org → Profile → API Keys.</p>
   <label>Clé API Comfy Cloud<input id="apiKey" type="password" autocomplete="off" placeholder="comfyui-…"></label>
+  <label>Adresse du relais (laisser vide par défaut)<input id="apiBase" type="url" autocomplete="off" placeholder="https://cloud.comfy.org"></label>
   <label>Résolution<select id="res" style="min-height:48px;border-radius:12px;font-size:17px"><option value="(1K) 832x1248 (2:3)">1K (rapide)</option><option value="(1.5K) Auto">1,5K</option><option value="(2K) Auto">2K (plus lent)</option></select></label>
   <div id="testOut"></div>
   <div class="row">
@@ -143,7 +144,9 @@ dialog p{font-size:15px;opacity:.85;margin:6px 0}
 <script>
 {
 const $ = id => document.getElementById(id);
-const BASE = "https://cloud.comfy.org";
+const DEFAULT_BASE = "https://cloud.comfy.org";
+const baseURL = ()=>{ try{ return (localStorage.getItem("comfyBase")||DEFAULT_BASE).replace(/\/+$/,""); }catch(e){ return DEFAULT_BASE; } };
+let STEP = "";
 
 /* ---------- Rouleaux : libellé affiché / fragment de prompt ---------- */
 const REELS = [
@@ -246,8 +249,10 @@ function setPhoto(blob){
 const key = ()=>{ try{return localStorage.getItem("comfyKey")||"";}catch(e){return "";} };
 const resPreset = ()=>{ try{return localStorage.getItem("comfyRes")||"(1K) 832x1248 (2:3)";}catch(e){return "(1K) 832x1248 (2:3)";} };
 async function api(path, opts={}){
-  const r = await fetch(BASE+path, {...opts, headers:{"X-API-Key":key(), ...(opts.headers||{})}});
-  if(!r.ok){ let t=""; try{t=(await r.text()).slice(0,200);}catch(e){} throw new Error(`HTTP ${r.status} sur ${path} ${t}`); }
+  let r;
+  try{ r = await fetch(baseURL()+path, {...opts, headers:{"X-API-Key":key(), ...(opts.headers||{})}}); }
+  catch(e){ throw new Error(`réseau bloqué à l'étape « ${STEP} » (${e.message})`); }
+  if(!r.ok){ let t=""; try{t=(await r.text()).slice(0,200);}catch(e){} throw new Error(`étape « ${STEP} » : HTTP ${r.status} ${t}`); }
   return r;
 }
 function buildPrompt(){
@@ -284,12 +289,15 @@ async function generate(){
   const iv=setInterval(()=>{ $("waitMsg").textContent=MSGS[m++%MSGS.length]; },3500);
   $("waitMsg").textContent="Envoi de la photo…"; $("waitSub").textContent="Environ 30 secondes";
   try{
+    STEP="envoi de la photo";
     const fd=new FormData(); fd.append("image", state.photo, `photo_${Date.now()}.jpg`); fd.append("type","input"); fd.append("overwrite","true");
     const up = await (await api("/api/upload/image",{method:"POST",body:fd})).json();
     const name = up.subfolder ? `${up.subfolder}/${up.name}` : up.name;
+    STEP="lancement de la génération";
     const sub = await (await api("/api/prompt",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({prompt:workflow(name), extra_data:{api_key_comfy_org:key()}})})).json();
     const id = sub.prompt_id; if(!id) throw new Error("Pas de prompt_id : "+JSON.stringify(sub).slice(0,160));
+    STEP="suivi de la génération";
     const t0=Date.now(); let st="";
     while(true){
       await sleep(2000);
@@ -299,6 +307,7 @@ async function generate(){
       if(["error","non_retryable_error","lost","cancelled"].includes(st)) throw new Error("Génération échouée ("+st+")");
       if(Date.now()-t0>240000) throw new Error("Trop long (plus de 4 min)");
     }
+    STEP="récupération de l'affiche";
     let out=null;
     try{ out=findOutput(await (await api(`/api/jobs/${id}`)).json()); }catch(e){}
     if(!out){ try{ out=findOutput(await (await api(`/api/history_v2/${id}`)).json()); }catch(e){} }
@@ -350,13 +359,14 @@ $("shareBtn").onclick = async ()=>{
 };
 
 /* ---------- Réglages ---------- */
-function openSettings(){ $("apiKey").value=key(); $("res").value=resPreset(); $("testOut").textContent=""; $("settings").showModal(); }
+function openSettings(){ $("apiBase").value = baseURL()===DEFAULT_BASE ? "" : baseURL(); $("apiKey").value=key(); $("res").value=resPreset(); $("testOut").textContent=""; $("settings").showModal(); }
 $("gearBtn").onclick = openSettings;
-$("saveBtn").onclick = ()=>{ try{ localStorage.setItem("comfyKey",$("apiKey").value.trim()); localStorage.setItem("comfyRes",$("res").value);}catch(e){} $("settings").close(); status("Réglages enregistrés."); };
+$("saveBtn").onclick = ()=>{ try{ localStorage.setItem("comfyKey",$("apiKey").value.trim()); localStorage.setItem("comfyRes",$("res").value); const b=$("apiBase").value.trim(); if(b) localStorage.setItem("comfyBase",b); else localStorage.removeItem("comfyBase");}catch(e){} $("settings").close(); status("Réglages enregistrés."); };
 $("testBtn").onclick = async ()=>{
   const out=$("testOut"); out.textContent="Test…"; out.className="";
   try{
-    const r = await fetch(BASE+"/api/user",{headers:{"X-API-Key":$("apiKey").value.trim()}});
+    const b = ($("apiBase").value.trim()||DEFAULT_BASE).replace(/\/+$/,"");
+    const r = await fetch(b+"/api/user",{headers:{"X-API-Key":$("apiKey").value.trim()}});
     if(r.ok){ out.textContent="✅ Connexion à Comfy Cloud OK"; }
     else { out.textContent="❌ Comfy répond "+r.status+" (clé invalide ?)"; out.className="err"; }
   }catch(e){ out.textContent="❌ Impossible de joindre Comfy Cloud depuis le navigateur ("+e.message+")"; out.className="err"; }
