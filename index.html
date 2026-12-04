@@ -79,7 +79,7 @@ input{font:inherit;font-size:17px}
     <section class="panel machine">
       <div class="row" id="photoRow">
         <button class="pill gold" id="snapBtn">📸 Prendre la photo</button>
-        <label class="pill" style="display:grid;place-items:center">Importer une photo<input id="fileIn" type="file" accept="image/*" capture="user" hidden></label>
+        <label class="pill" style="display:grid;place-items:center">Importer une photo<input id="fileIn" type="file" accept="image/*" hidden></label>
       </div>
       <h2>La machine à scénarios</h2>
       <div class="reels" id="reels"></div>
@@ -147,9 +147,21 @@ dialog p{font-size:15px;opacity:.85;margin:6px 0}
 .ahead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .ahead h3{margin:0;flex:1}
 .grid{overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding-top:14px;align-content:start;-webkit-overflow-scrolling:touch}
-.card{display:grid;gap:4px;text-align:left;background:#0000;color:var(--cream);padding:0}
-.card img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:10px;border:2px solid #b8862b88;background:#000}
-.card span{font-size:13px;line-height:1.25;opacity:.85}
+.card{display:grid;gap:6px;align-content:start}
+.thumb{padding:0;background:#0000;border-radius:10px}
+.card img{display:block;width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:10px;border:2px solid #b8862b88;background:#000}
+.card span{font-size:13px;line-height:1.25;opacity:.85;white-space:pre-line}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.mini{min-height:44px;padding:0 4px;border-radius:10px;background:#ffffff14;color:var(--cream);border:1px solid #fff6e340;font-size:13px;font-weight:600}
+.mini.gold{background:var(--gold);color:var(--ink);border-color:var(--gold)}
+#show{position:fixed;inset:0;z-index:100;background:#000;display:none;cursor:none}
+#show.on{display:block}
+#show img{position:absolute;left:0;right:0;top:max(12px,env(safe-area-inset-top));bottom:calc(max(18px,env(safe-area-inset-bottom)) + 78px);width:100%;height:calc(100% - max(12px,env(safe-area-inset-top)) - max(18px,env(safe-area-inset-bottom)) - 78px);object-fit:contain;opacity:0;transition:opacity 1.2s ease}
+#show img.vis{opacity:1;animation:kb 6.5s linear both}
+@keyframes kb{from{transform:scale(1)}to{transform:scale(1.05)}}
+#show .cap{position:absolute;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));text-align:center;font:400 clamp(22px,3vw,34px)/1.1 Limelight,serif;color:var(--gold);text-shadow:0 2px 16px #000,0 0 30px #000}
+#show .cap small{display:block;margin-top:6px;font:600 15px "DM Sans",sans-serif;color:var(--cream);opacity:.8}
+#show .quit{position:absolute;top:max(16px,env(safe-area-inset-top));left:0;right:0;text-align:center;font-size:14px;color:#fff9;transition:opacity 1s}
 .empty{grid-column:1/-1;text-align:center;padding:60px 20px;opacity:.7}
 </style>
 <dialog id="settings">
@@ -167,12 +179,14 @@ dialog p{font-size:15px;opacity:.85;margin:6px 0}
 <dialog id="archive">
   <div class="ahead">
     <h3>Archives <small id="archCount" style="font:600 15px 'DM Sans';color:var(--cream);opacity:.7"></small></h3>
+    <button class="pill gold" id="archShow">▶ Diaporama</button>
     <button class="pill" id="archClear">Tout effacer</button>
-    <button class="pill gold" id="archClose">Fermer</button>
+    <button class="pill" id="archClose">Fermer</button>
   </div>
   <div class="grid" id="archGrid"></div>
 </dialog>
 
+<div id="show" aria-label="Diaporama"><img id="showA" alt=""><img id="showB" alt=""><div class="cap">Viens faire ton affiche de cinéma !<small>Photomaton Ciné · Téléthon</small></div><div class="quit" id="showQuit">Touchez l'écran pour quitter le diaporama</div></div>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -442,15 +456,20 @@ $("newBtn").onclick = ()=>{
 };
 
 /* ---------- Partage iOS ---------- */
-$("shareBtn").onclick = async ()=>{
-  if(!state.posterBlob) return;
-  const type=state.posterBlob.type||"image/png";
-  const file=new File([state.posterBlob],`affiche-telethon-${Date.now()}.${type.includes("jpeg")?"jpg":"png"}`,{type});
+const posterName = (blob,date)=>`affiche-telethon-${date||Date.now()}.${(blob.type||"").includes("jpeg")?"jpg":"png"}`;
+async function sharePoster(blob,date){
+  const file=new File([blob],posterName(blob,date),{type:blob.type||"image/png"});
   try{
     if(navigator.canShare && navigator.canShare({files:[file]})) await navigator.share({files:[file],title:"Ton affiche de cinéma",text:"Ton affiche du Photomaton Ciné – Téléthon 🎬 Merci pour ton soutien !"});
-    else { window.open(state.posterURL,"_blank"); status("Partage indisponible : appui long sur l'image pour l'enregistrer."); }
+    else downloadPoster(blob,date);
   }catch(e){ if(e.name!=="AbortError") status("Partage impossible : "+e.message, true); }
-};
+}
+function downloadPoster(blob,date){
+  const u=URL.createObjectURL(blob), a=document.createElement("a");
+  a.href=u; a.download=posterName(blob,date); document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),60000);
+}
+$("shareBtn").onclick = ()=>{ if(state.posterBlob) sharePoster(state.posterBlob); };
 
 /* ---------- Archives (IndexedDB, sur cet iPad) ---------- */
 let dbp=null;
@@ -474,18 +493,58 @@ async function openArchive(){
   if(!items.length){ const d=document.createElement("div"); d.className="empty"; d.textContent="Aucune affiche pour l'instant. Elles s'enregistrent ici automatiquement."; grid.appendChild(d); }
   for(const it of items){
     const u=URL.createObjectURL(it.blob); archURLs.push(u);
-    const b=document.createElement("button"); b.className="card";
-    const img=document.createElement("img"); img.src=u; img.alt=""; img.loading="lazy";
+    const card=document.createElement("div"); card.className="card";
+    const b=document.createElement("button"); b.className="thumb"; b.setAttribute("aria-label","Afficher en grand");
+    const img=document.createElement("img"); img.src=u; img.alt=""; img.loading="lazy"; b.append(img);
+    b.onclick=()=>{ $("archive").close(); state.photo=null; showPoster(it.blob,"Archives · "+(it.star?it.star+" · ":"")+it.label); };
     const sp=document.createElement("span"); const t=new Date(it.date);
     sp.textContent=(it.star?it.star+" · ":"")+t.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})+"\n"+it.label;
-    sp.style.whiteSpace="pre-line";
-    b.append(img,sp);
-    b.onclick=()=>{ $("archive").close(); state.photo=null; showPoster(it.blob,"Archives · "+(it.star?it.star+" · ":"")+it.label); };
-    grid.appendChild(b);
+    const acts=document.createElement("div"); acts.className="acts";
+    const dl=document.createElement("button"); dl.className="mini"; dl.textContent="Télécharger"; dl.onclick=()=>downloadPoster(it.blob,it.date);
+    const sh=document.createElement("button"); sh.className="mini gold"; sh.textContent="Partager"; sh.onclick=()=>sharePoster(it.blob,it.date);
+    acts.append(dl,sh);
+    card.append(b,sp,acts);
+    grid.appendChild(card);
   }
   $("archive").showModal();
 }
 $("archBtn").onclick=openArchive;
+
+/* ---------- Diaporama ---------- */
+const show={on:false, items:[], i:0, timer:null, front:"showA", urls:[], lock:null};
+async function loadShowItems(){
+  let items=[]; try{ items=(await allArchive())||[]; }catch(e){}
+  items.sort((a,b)=>b.date-a.date);
+  show.urls.forEach(u=>URL.revokeObjectURL(u));
+  show.items=items; show.urls=items.map(it=>URL.createObjectURL(it.blob));
+}
+async function nextSlide(){
+  if(!show.on) return;
+  if(show.i>=show.items.length){ await loadShowItems(); show.i=0; }      // nouvelle boucle : on intègre les dernières affiches
+  if(!show.items.length){ stopShow(); status("Pas encore d'affiche dans les archives."); return; }
+  const back = show.front==="showA" ? "showB" : "showA";
+  const el=$(back); el.classList.remove("vis"); el.src=show.urls[show.i++];
+  try{ await el.decode(); }catch(e){}
+  void el.offsetWidth; el.classList.add("vis"); $(show.front).classList.remove("vis"); show.front=back;
+  show.timer=setTimeout(nextSlide, 5000);
+}
+async function startShow(){
+  $("archive").close();
+  show.on=true; show.i=0; await loadShowItems();
+  $("show").classList.add("on"); $("showQuit").style.opacity=1; setTimeout(()=>{ $("showQuit").style.opacity=0; },3000);
+  const el=$("show"); try{ await (el.requestFullscreen||el.webkitRequestFullscreen).call(el); }catch(e){}
+  try{ show.lock = await navigator.wakeLock.request("screen"); }catch(e){}
+  nextSlide();
+}
+function stopShow(){
+  show.on=false; clearTimeout(show.timer); $("show").classList.remove("on");
+  ["showA","showB"].forEach(id=>{ $(id).classList.remove("vis"); $(id).removeAttribute("src"); });
+  try{ if(document.fullscreenElement) document.exitFullscreen(); else if(document.webkitFullscreenElement) document.webkitExitFullscreen(); }catch(e){}
+  try{ show.lock && show.lock.release(); }catch(e){} show.lock=null;
+}
+$("archShow").onclick=startShow;
+$("show").addEventListener("pointerdown",stopShow);
+document.addEventListener("visibilitychange",async()=>{ if(show.on && document.visibilityState==="visible"){ try{ show.lock=await navigator.wakeLock.request("screen"); }catch(e){} } });
 $("archClose").onclick=()=>$("archive").close();
 $("archClear").onclick=async()=>{ if(!confirm("Effacer toutes les affiches archivées sur cet iPad ?")) return; await clearArchive(); openArchive(); };
 
