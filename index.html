@@ -60,7 +60,7 @@ input{font:inherit;font-size:17px}
     .reels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
     .reel{display:grid;gap:6px;text-align:center}
     .reel .lab{font-size:13px;font-weight:800;letter-spacing:.04em;color:var(--gold)}
-    .window{position:relative;height:150px;border-radius:14px;overflow:hidden;background:linear-gradient(#d9cfb8,#fffaf0 30%,#fffaf0 70%,#d9cfb8);border:3px solid var(--gold2);box-shadow:inset 0 10px 14px #0006,inset 0 -10px 14px #0006}
+    .window{position:relative;height:150px;touch-action:none;cursor:grab;border-radius:14px;overflow:hidden;background:linear-gradient(#d9cfb8,#fffaf0 30%,#fffaf0 70%,#d9cfb8);border:3px solid var(--gold2);box-shadow:inset 0 10px 14px #0006,inset 0 -10px 14px #0006}
     .strip{position:absolute;left:0;right:0;top:0;will-change:transform}
     .cell{height:50px;display:grid;place-items:center;padding:0 6px;color:var(--ink);font-weight:800;font-size:clamp(13px,1.5vw,17px);line-height:1.1}
     .window::after{content:"";position:absolute;left:0;right:0;top:50px;height:50px;border-block:2px solid #b8862b88;pointer-events:none}
@@ -210,34 +210,79 @@ const REELS = [
 const CELL = 50, REPEAT = 8;
 const state = {photo:null, picks:[0,0,0], locks:[false,false,false], spinning:false, busy:false, posterBlob:null, posterURL:null, stream:null};
 
-/* ---------- Rouleaux ---------- */
-$("reels").innerHTML = REELS.map((r,i)=>`<div class="reel"><div class="lab">${r.label}</div><div class="window"><div class="strip" id="strip${i}"></div></div><button class="lock" id="lock${i}">Bloquer</button></div>`).join("");
+/* ---------- Rouleaux : glisser du doigt, avec élan ---------- */
+const CELL_N = i => REELS[i].items.length;
+const MID = i => Math.floor(REPEAT/2)*CELL_N(i);
+state.row=[0,0,0];
+$("reels").innerHTML = REELS.map((r,i)=>`<div class="reel"><div class="lab">${r.label}</div><div class="window" id="win${i}"><div class="strip" id="strip${i}"></div></div><button class="lock" id="lock${i}">Bloquer</button></div>`).join("");
+function setLock(i,on){ state.locks[i]=on; $("lock"+i).classList.toggle("on",on); $("lock"+i).textContent=on?"Bloqué 🔒":"Bloquer"; }
+function place(i, off, dur){ // off = décalage en px de la bande
+  const strip=$("strip"+i);
+  strip.style.transition = dur ? `transform ${dur}ms cubic-bezier(.12,.6,.2,1.02)` : "none";
+  strip.style.transform = `translateY(${off}px)`;
+}
+const rowOff = row => -(row-1)*CELL;
+function setRow(i,row,dur){ state.row[i]=row; state.picks[i]=((row%CELL_N(i))+CELL_N(i))%CELL_N(i); place(i,rowOff(row),dur); }
+function recenter(i){ const n=CELL_N(i); setRow(i, MID(i)+state.picks[i], 0); }
 REELS.forEach((r,i)=>{
   const strip=$("strip"+i), cells=[];
   for(let k=0;k<REPEAT;k++) r.items.forEach(it=>cells.push(`<div class="cell">${it[0]}</div>`));
-  strip.innerHTML = cells.join("");
-  state.picks[i] = Math.floor(Math.random()*r.items.length);
-  setStrip(i, state.picks[i], false);
-  $("lock"+i).onclick = ()=>{ if(state.spinning) return; state.locks[i]=!state.locks[i]; $("lock"+i).classList.toggle("on",state.locks[i]); $("lock"+i).textContent=state.locks[i]?"Bloqué 🔒":"Bloquer"; };
-  strip.parentElement.onclick = ()=>{ if(state.spinning) return; state.picks[i]=(state.picks[i]+1)%r.items.length; setStrip(i,state.picks[i],false); };
+  strip.innerHTML=cells.join("");
+  state.picks[i]=Math.floor(Math.random()*r.items.length); recenter(i);
+  $("lock"+i).onclick=()=>{ if(!state.spinning) setLock(i,!state.locks[i]); };
+
+  // ----- geste -----
+  const win=$("win"+i); let drag=null, settleT=null;
+  win.addEventListener("pointerdown",e=>{
+    if(state.spinning||state.busy) return;
+    clearTimeout(settleT);
+    // récupère la position réelle (si le rouleau tourne encore) puis recentre
+    const m=new DOMMatrixReadOnly(getComputedStyle(strip).transform);
+    let off=m.m42; const n=CELL_N(i), loop=n*CELL;
+    const row=1-off/CELL, midRow=MID(i)+(((Math.round(row)%n)+n)%n);
+    off += (Math.round(row)-midRow)*CELL; place(i,off,0);
+    drag={y0:e.clientY, off0:off, off, pts:[[e.timeStamp,e.clientY]], id:e.pointerId};
+    win.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  win.addEventListener("pointermove",e=>{
+    if(!drag||e.pointerId!==drag.id) return;
+    drag.off = drag.off0 + (e.clientY-drag.y0);
+    place(i,drag.off,0);
+    drag.pts.push([e.timeStamp,e.clientY]); if(drag.pts.length>6) drag.pts.shift();
+  });
+  const end=e=>{
+    if(!drag||e.pointerId!==drag.id) return;
+    const d=drag; drag=null;
+    const moved=Math.abs(e.clientY-d.y0);
+    const n=CELL_N(i);
+    let target;
+    if(moved<6){ target=Math.round(1-d.off/CELL)+1; }            // simple appui : case suivante
+    else{
+      const [t0,y0]=d.pts[0], dt=Math.max(16,e.timeStamp-t0), v=(e.clientY-y0)/dt; // px/ms
+      const av=Math.abs(v), fling=Math.sign(v)*Math.min(av*av*250+av*200, (Math.floor(REPEAT/2)-1)*n*CELL);
+      target=Math.round(1-(d.off+fling)/CELL);
+    }
+    const dist=Math.abs(rowOff(target)-d.off);
+    const dur=Math.round(Math.min(2600,Math.max(220,dist*1.4)));
+    setRow(i,target,dur);
+    setLock(i,true);                                                 // choisi à la main : le levier ne le change plus
+    let ticks=Math.round(dist/CELL); const tk=()=>{ try{navigator.vibrate&&navigator.vibrate(8);}catch(_){} };
+    if(ticks>0) tk();
+    settleT=setTimeout(()=>{ tk(); recenter(i); }, dur+30);
+  };
+  win.addEventListener("pointerup",end); win.addEventListener("pointercancel",end);
 });
-function setStrip(i, idx, anim, dur){
-  const strip=$("strip"+i), n=REELS[i].items.length, row=(REPEAT-2)*n+idx;
-  strip.style.transition = anim ? `transform ${dur}ms cubic-bezier(.12,.6,.2,1.04)` : "none";
-  strip.style.transform = `translateY(${-(row-1)*CELL}px)`;
-}
 function spin(){
   return new Promise(res=>{
     state.spinning=true; let done=0;
     const fin=()=>{ if(++done===3){ state.spinning=false; res(); } };
     REELS.forEach((r,i)=>{
       if(state.locks[i]) return fin();
-      const strip=$("strip"+i), n=r.items.length;
-      strip.style.transition="none"; strip.style.transform=`translateY(${-(state.picks[i]%n)*CELL+CELL}px)`;
-      void strip.offsetHeight;
-      state.picks[i]=Math.floor(Math.random()*n);
-      const dur=1400+i*650; setStrip(i,state.picks[i],true,dur);
-      setTimeout(()=>{ try{navigator.vibrate&&navigator.vibrate(30);}catch(e){} fin(); }, dur);
+      const n=r.items.length;
+      setRow(i, n+state.picks[i], 0); void $("strip"+i).offsetHeight;
+      const pick=Math.floor(Math.random()*n), dur=1400+i*650;
+      setRow(i,(REPEAT-2)*n+pick,dur);
+      setTimeout(()=>{ try{navigator.vibrate&&navigator.vibrate(30);}catch(e){} recenter(i); fin(); }, dur+30);
     });
   });
 }
@@ -393,7 +438,7 @@ $("lever").onclick = async ()=>{
 $("againBtn").onclick = ()=>{ if(!state.photo) return; showPhoto(); $("lever").click(); };
 $("newBtn").onclick = ()=>{
   showCamera(); $("starName").value=""; status("");
-  state.locks=[false,false,false]; [0,1,2].forEach(i=>{ $("lock"+i).classList.remove("on"); $("lock"+i).textContent="Bloquer"; });
+  [0,1,2].forEach(i=>setLock(i,false));
 };
 
 /* ---------- Partage iOS ---------- */
